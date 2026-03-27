@@ -97,6 +97,14 @@ class IndexingConfig(BaseModel):
         default_factory=lambda: _get_default_include_patterns(),
         description="Glob patterns for files to include (all supported languages)",
     )
+    force_include: list[str] = Field(
+        default_factory=list,
+        description=(
+            "Glob patterns for files to index even if gitignored. "
+            "Overrides .gitignore exclusions for matching paths. "
+            "Example: ['Data/**/*.json', 'generated/**/*.sql']"
+        ),
+    )
 
     # NOTE: For backwards-compatibility, users may set indexing.exclude to
     # the sentinel string ".gitignore" in .chunkhound.json.
@@ -292,6 +300,15 @@ class IndexingConfig(BaseModel):
         )
 
         parser.add_argument(
+            "--force-include",
+            action="append",
+            help=(
+                "Glob patterns for files to index even if gitignored "
+                "(can be specified multiple times)"
+            ),
+        )
+
+        parser.add_argument(
             "--no-cleanup",
             action="store_true",
             help="Skip cleanup of orphaned database records for files no longer present",
@@ -365,11 +382,13 @@ class IndexingConfig(BaseModel):
         if force_reindex := os.getenv("CHUNKHOUND_INDEXING__FORCE_REINDEX"):
             config["force_reindex"] = force_reindex.lower() in ("true", "1", "yes")
 
-        # Handle comma-separated include/exclude patterns
+        # Handle comma-separated include/exclude/force_include patterns
         if include := os.getenv("CHUNKHOUND_INDEXING__INCLUDE"):
             config["include"] = include.split(",")
         if exclude := os.getenv("CHUNKHOUND_INDEXING__EXCLUDE"):
             config["exclude"] = exclude.split(",")
+        if force_include := os.getenv("CHUNKHOUND_INDEXING__FORCE_INCLUDE"):
+            config["force_include"] = force_include.split(",")
 
         # Per-file timeout (seconds)
         if per_file_timeout := os.getenv(
@@ -514,11 +533,13 @@ class IndexingConfig(BaseModel):
         if hasattr(args, "force_reindex") and args.force_reindex:
             overrides["force_reindex"] = args.force_reindex
 
-        # Include/exclude patterns
+        # Include/exclude/force_include patterns
         if hasattr(args, "include") and args.include:
             overrides["include"] = args.include
         if hasattr(args, "exclude") and args.exclude:
             overrides["exclude"] = args.exclude
+        if hasattr(args, "force_include") and args.force_include:
+            overrides["force_include"] = args.force_include
 
         # Per-file timeout override
         if hasattr(args, "file_timeout") and args.file_timeout is not None:

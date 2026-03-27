@@ -414,6 +414,7 @@ def walk_directory_tree(
     use_inode_ordering: bool = False,
     ignore_engine: object | None = None,
     max_files: int | None = None,
+    force_include_patterns: list[str] | None = None,
 ) -> tuple[list[Path], dict[Path, list[str]]]:
     """Core directory traversal logic shared by sequential and parallel discovery.
 
@@ -429,6 +430,7 @@ def walk_directory_tree(
         exclude_patterns: Patterns to exclude
         parent_gitignores: Pre-loaded gitignore patterns from parent directories
         use_inode_ordering: Sort directories by inode for disk locality
+        force_include_patterns: Glob patterns that override gitignore exclusions
 
     Returns:
         Tuple of (list of file paths found, updated gitignore_patterns dict)
@@ -530,23 +532,34 @@ def walk_directory_tree(
         for filename in filenames:
             file_path = current_dir / filename
 
+            # Check gitignore / exclude — but force_include can override
+            excluded_by_ignore = False
             if ignore_engine is not None:
                 try:
                     if getattr(
                         ignore_engine, "matches", None
                     ) and ignore_engine.matches(file_path, is_dir=False):  # type: ignore[attr-defined]
-                        continue
+                        excluded_by_ignore = True
                 except Exception:
                     pass
             elif should_exclude_path(
                 file_path, root_directory, exclude_patterns, pattern_cache
             ):
-                continue
+                excluded_by_ignore = True
 
-            if ignore_engine is None:
+            if not excluded_by_ignore and ignore_engine is None:
                 if all_gitignore_patterns and should_exclude_path(
                     file_path, root_directory, all_gitignore_patterns, pattern_cache
                 ):
+                    excluded_by_ignore = True
+
+            if excluded_by_ignore:
+                # Check if force_include rescues this file
+                if force_include_patterns and should_include_file(
+                    file_path, root_directory, force_include_patterns, pattern_cache
+                ):
+                    pass  # rescued — continue to include check below
+                else:
                     continue
 
             # Fast include prefilter: skip files that cannot match simple include patterns
@@ -593,6 +606,7 @@ def walk_subtree_worker(
     parent_gitignores: dict[Path, list[str]],
     use_inode_ordering: bool = False,
     ignore_engine_args: object | None = None,
+    force_include_patterns: list[str] | None = None,
 ) -> tuple[list[Path], list[str]]:
     """Worker function for parallel directory traversal (must be module-level for pickling).
 
@@ -671,6 +685,7 @@ def walk_subtree_worker(
             parent_gitignores,
             use_inode_ordering,
             ignore_engine=ignore_engine_obj,
+            force_include_patterns=force_include_patterns,
         )
         return files, errors
     except (FileNotFoundError, NotADirectoryError) as e:

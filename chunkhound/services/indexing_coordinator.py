@@ -1970,6 +1970,14 @@ class IndexingCoordinator(BaseService):
                             "roots": roots_for_subtree,
                         }
                     ),
+                    # force_include_patterns
+                    (
+                        list(getattr(self.config.indexing, "force_include", []))
+                        if getattr(self, "config", None)
+                        and getattr(self.config, "indexing", None)
+                        and getattr(self.config.indexing, "force_include", None)
+                        else None
+                    ),
                 )
                 futures.append(fut)
 
@@ -2347,6 +2355,13 @@ class IndexingCoordinator(BaseService):
             except Exception:
                 ignore_engine_obj = None
 
+        # Extract force_include patterns from config
+        fi_patterns = None
+        if self.config and getattr(self.config, "indexing", None):
+            fi = getattr(self.config.indexing, "force_include", None)
+            if fi:
+                fi_patterns = list(fi)
+
         discovered_files = self._walk_directory_with_excludes(
             directory,
             patterns,
@@ -2354,6 +2369,7 @@ class IndexingCoordinator(BaseService):
             use_inode_ordering,
             ignore_engine_obj,
             engine_args,
+            force_include_patterns=fi_patterns,
         )
         try:
             setattr(self, "_profile_parallel_used", False)
@@ -2500,12 +2516,20 @@ class IndexingCoordinator(BaseService):
                         # Disjoint; skip
                         continue
 
+                # Extract force_include patterns from config
+                _fi = None
+                if self.config and getattr(self.config, "indexing", None):
+                    _fi_raw = getattr(self.config.indexing, "force_include", None)
+                    if _fi_raw:
+                        _fi = list(_fi_raw)
+
                 repo_files, stats = _git_list(
                     rr,
                     start_dir=start_for_repo,
                     include_patterns=patterns,
                     config_excludes=effective_excludes,
                     filter_root=directory,
+                    force_include_patterns=_fi,
                 )
                 tot_rows_tracked += int(stats.get("git_rows_tracked", 0))
                 tot_rows_others += int(stats.get("git_rows_others", 0))
@@ -2716,6 +2740,7 @@ class IndexingCoordinator(BaseService):
         use_inode_ordering: bool = False,
         ignore_engine_obj: object | None = None,
         ignore_engine_args: tuple | None = None,
+        force_include_patterns: list[str] | None = None,
     ) -> list[Path]:
         """Optimized directory walker using os.walk() with optional inode ordering.
 
@@ -2753,6 +2778,7 @@ class IndexingCoordinator(BaseService):
             parent_gitignores,
             use_inode_ordering,
             ignore_engine=ignore_engine_obj,
+            force_include_patterns=force_include_patterns,
         )
 
         # Fallback: if repo-aware engine is present and no files were found, perform

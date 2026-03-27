@@ -116,6 +116,7 @@ def list_repo_files_via_git(
     config_excludes: Sequence[str] | None = None,
     pushdown: bool | None = None,
     filter_root: Path | None = None,
+    force_include_patterns: Sequence[str] | None = None,
 ) -> tuple[list[Path], dict]:
     """Enumerate files under start_dir (inside repo_root) using git ls-files.
 
@@ -123,6 +124,7 @@ def list_repo_files_via_git(
     - start_dir: directory being indexed; must be repo_root or a subdirectory.
     - include_patterns: ChunkHound include globs.
     - config_excludes: ChunkHound config/default excludes (applied after git results).
+    - force_include_patterns: glob patterns that override gitignore (also lists gitignored files).
     """
     repo_root = repo_root.resolve()
     start_dir = start_dir.resolve()
@@ -211,6 +213,40 @@ def list_repo_files_via_git(
         # Apply include patterns
         if should_include_file(abs_path, base_for_filters, list(norm_includes), pcache):
             out.append(abs_path)
+
+    # Pick up gitignored files matching force_include patterns
+    force_included_count = 0
+    if force_include_patterns:
+        try:
+            fi_args = [
+                "-C", str(repo_root),
+                "ls-files", "--others", "--ignored", "--exclude-standard", "-z",
+            ]
+            if pathspecs:
+                fi_args += ["--", *pathspecs]
+            fi_res = run_git(fi_args, cwd=repo_root, timeout_s=None)
+            if fi_res.returncode == 0:
+                fi_paths = [p for p in (fi_res.stdout or "").split("\x00") if p]
+                if rel_prefix:
+                    rps = rel_prefix + "/"
+                    fi_paths = [p for p in fi_paths if p == rel_prefix or p.startswith(rps)]
+                out_set = {p.resolve() for p in out}
+                for rel in fi_paths:
+                    abs_path = repo_root / rel
+                    try:
+                        if not abs_path.is_file():
+                            continue
+                    except Exception:
+                        continue
+                    if abs_path.resolve() in out_set:
+                        continue
+                    if should_include_file(
+                        abs_path, base_for_filters, list(force_include_patterns), pcache
+                    ):
+                        out.append(abs_path)
+                        force_included_count += 1
+        except (GitCommandError, Exception):
+            pass
 
     stats = {
         "git_rows_tracked": int(rows_tracked),
